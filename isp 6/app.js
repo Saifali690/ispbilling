@@ -832,7 +832,7 @@ window.openDetail=async(id)=>{
         <div style="font-size:16px;font-weight:700;color:#1a1a2e">${esc(c.name)}</div>
         <a href="tel:${esc(c.phone)}" style="font-size:13px;color:#1565c0;display:flex;align-items:center;gap:4px;margin-top:3px">${ic('phone','w-3.5 h-3.5')}${esc(c.phone)}</a>
         ${c.address?`<div style="font-size:12px;color:#9e9e9e;margin-top:2px">📍 ${esc(c.address)}</div>`:''}
-        <div style="font-size:11px;color:#9e9e9e;margin-top:4px">Pkg: ${fmtINR(c.package_amount)}/mo · ${parseInt(c.is_recurring||1)?'Recurring':'One-time'}</div>
+        <div style="font-size:11px;color:#9e9e9e;margin-top:4px">Pkg: ${fmtINR(c.package_amount)}/mo · ${parseInt(c.is_recurring||1)?'Recurring':'One-time'}${c.next_bill_at && parseInt(c.is_recurring||1)?` · Next: ${esc(splitNextBill(c.next_bill_at).date)} ${esc(splitNextBill(c.next_bill_at).time)}`:''}</div>
       </div>
       <div style="text-align:right">
         <div style="font-size:11px;color:#2e7d32;font-weight:600">${ic('trending-up','w-3 h-3 text-green-700')} Receivable</div>
@@ -1470,10 +1470,11 @@ function attCell(dateStr, row, today, isClickable) {
   if (isFuture) { label=''; bg='#fff'; color='#ccc'; border='#f5f5f5'; }
   const todayRing = isToday ? 'box-shadow:0 0 0 2px #1565c0 inset;' : '';
   const cursor = (isClickable && !isFuture) ? 'cursor:pointer;' : '';
-  const click = (isClickable && !isFuture) ? `onclick="markAttendance('${dateStr}')"` : '';
+  const click = (isClickable && !isFuture) ? `onclick="markAttendance('${dateStr}', '${row?.punch_time||''}')"` : '';
   return `<div ${click} style="aspect-ratio:1;border:1px solid ${border};border-radius:8px;background:${bg};color:${color};display:flex;flex-direction:column;align-items:center;justify-content:center;${todayRing}${cursor}font-weight:600">
     <div style="font-size:11px;opacity:.65">${dn}</div>
     <div style="font-size:14px;font-weight:800;line-height:1">${label}</div>
+    ${row?.punch_time?`<div style="font-size:9px;color:#666;margin-top:2px">${esc(row.punch_time)}</div>`:''}
   </div>`;
 }
 function attCalendarGrid(ym, daysData, todayStr, isClickable) {
@@ -1565,11 +1566,11 @@ async function loadAdminAttendance() {
   } catch(e) { toast(e.message,'error'); }
 }
 
-window.markAttendance = (dateStr) => {
+window.markAttendance = (dateStr, existingPunchTime) => {
   const empId = state.attEmpId; if (!empId) return;
   const cached = state.attCache?.[empId+'|'+state.attMonth];
   const cur = (cached?.days||[]).find(d=>(d.date+'').slice(0,10)===dateStr);
-  const punchedAt = cur?.punch_in ? new Date(cur.punch_in.replace(' ','T')).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'}) : '';
+  const punchedAt = existingPunchTime || (cur?.punch_in ? new Date(cur.punch_in.replace(' ','T')).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'}) : '');
   const dispDate = new Date(dateStr).toLocaleDateString('en-IN',{day:'2-digit',month:'short',year:'numeric'});
   modal({
     title: `Mark — ${dispDate}`,
@@ -1583,7 +1584,7 @@ window.markAttendance = (dateStr) => {
   });
   const go = async (status) => {
     try {
-      await api('attendance.mark', {user_id: empId, date: dateStr, status});
+      await api('attendance.mark', {user_id: empId, date: dateStr, status, punch_time: punchedAt});
       closeModal(); toast('Saved','success');
       delete state.attCache[empId+'|'+state.attMonth];
       await loadSnapshot(); await loadAdminAttendance();
@@ -2782,6 +2783,11 @@ window.verifyInstall = id => {
         <input id="vi-bsd" type="date" value="${today()}" style="margin-top:4px">
         <p style="font-size:11px;color:#9e9e9e;margin-top:4px">First auto-bill on this date; recurs same day each month</p>
       </div>
+      <div>
+        <label class="lbl">First Bill Time (IST)</label>
+        <input id="vi-nba-time" type="time" value="10:00" style="margin-top:4px;width:120px">
+        <p style="font-size:11px;color:#9e9e9e;margin-top:4px">Time of day for recurring billing</p>
+      </div>
       <div style="background:#f9f9fb;border-radius:8px;padding:10px;font-size:11px;color:#666">
         <strong>Tech:</strong> DB ${esc(i.db_power||'—')} · MAC ${esc(i.mac_address||'—')} · ${esc(i.router_name||'—')} · UID ${esc(i.user_id_assigned||'—')}
       </div>
@@ -2792,6 +2798,8 @@ window.verifyInstall = id => {
   });
   $('#vi-save').onclick = async () => {
     const err = $('#vi-err');
+    const bsd = $('#vi-bsd').value;
+    const nbaTime = $('#vi-nba-time').value || '10:00';
     const payload = {
       id: i.id,
       customer_name: $('#vi-name').value.trim(),
@@ -2801,9 +2809,11 @@ window.verifyInstall = id => {
       maps_link: $('#vi-maps').value.trim(),
       monthly_amount: parseFloat($('#vi-monthly').value||0),
       opening_balance: parseFloat($('#vi-ob').value||0),
-      bill_start_date: $('#vi-bsd').value,
+      bill_start_date: bsd,
+      next_bill_at: bsd ? `${bsd} ${nbaTime}:00` : '',
     };
     if (!payload.customer_name || !payload.phone || payload.monthly_amount<=0) { err.textContent='Name, phone, monthly amount required'; err.style.display='block'; return; }
+    if (!bsd) { err.textContent='Recurring start date required'; err.style.display='block'; return; }
     try {
       $('#vi-save').disabled = true; $('#vi-save').textContent = 'Saving…';
       await api('installations.verify', payload);

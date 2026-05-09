@@ -182,6 +182,7 @@ function auto_install(PDO $pdo): void {
         user_id VARCHAR(24) NOT NULL,
         date DATE NOT NULL,
         punch_in DATETIME NULL,
+        punch_time VARCHAR(20) NULL,
         status ENUM('pending','present','absent','holiday') NOT NULL DEFAULT 'pending',
         note VARCHAR(200) NULL,
         approved_by VARCHAR(24) NULL,
@@ -1365,6 +1366,7 @@ case 'attendance.mark': {
     $date    = $b['date']    ?? '';
     $status  = $b['status']  ?? '';
     $note    = trim($b['note'] ?? '');
+    $punch_time = trim($b['punch_time'] ?? '');
     if (!$user_id || !$date) fail(400, 'user_id and date required');
     if (!in_array($status, ['present','absent','holiday','pending'])) fail(400, 'invalid status');
     // Validate the user belongs to this tenant
@@ -1374,11 +1376,11 @@ case 'attendance.mark': {
     $exists = $pdo->prepare("SELECT id FROM attendance WHERE user_id=? AND tenant_id=? AND date=?");
     $exists->execute([$user_id, $tid, $date]);
     if ($exists->fetch()) {
-        $pdo->prepare("UPDATE attendance SET status=?, note=?, approved_by=?, approved_at=NOW() WHERE user_id=? AND tenant_id=? AND date=?")
-            ->execute([$status, $note?:null, $me['id'], $user_id, $tid, $date]);
+        $pdo->prepare("UPDATE attendance SET status=?, note=?, punch_time=?, approved_by=?, approved_at=NOW() WHERE user_id=? AND tenant_id=? AND date=?")
+            ->execute([$status, $note?:null, $punch_time?:null, $me['id'], $user_id, $tid, $date]);
     } else {
-        $pdo->prepare("INSERT INTO attendance (tenant_id, user_id, date, status, note, approved_by, approved_at) VALUES (?, ?, ?, ?, ?, ?, NOW())")
-            ->execute([$tid, $user_id, $date, $status, $note?:null, $me['id']]);
+        $pdo->prepare("INSERT INTO attendance (tenant_id, user_id, date, status, note, punch_time, approved_by, approved_at) VALUES (?, ?, ?, ?, ?, ?, ?, NOW())")
+            ->execute([$tid, $user_id, $date, $status, $note?:null, $punch_time?:null, $me['id']]);
     }
     ok();
 }
@@ -1421,7 +1423,7 @@ case 'attendance.month': {
     if (!preg_match('/^\d{4}-\d{2}$/', $ym)) fail(400, 'invalid ym');
     $start = $ym . '-01';
     $end   = date('Y-m-t', strtotime($start));
-    $rows = $pdo->prepare("SELECT date, status, punch_in, note, approved_at FROM attendance WHERE user_id=? AND tenant_id=? AND date BETWEEN ? AND ? ORDER BY date");
+    $rows = $pdo->prepare("SELECT date, status, punch_in, punch_time, note, approved_at FROM attendance WHERE user_id=? AND tenant_id=? AND date BETWEEN ? AND ? ORDER BY date");
     $rows->execute([$user_id, $tid, $start, $end]);
     ok(['days'=>$rows->fetchAll(), 'today'=>today_ist()]);
 }
