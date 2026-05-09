@@ -1,0 +1,682 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<title>Super Admin Console</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js"></script>
+<style>
+  * { -webkit-tap-highlight-color: transparent; }
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, system-ui, sans-serif; background:#0f172a; color:#e2e8f0; min-height:100vh; }
+  input, select, textarea, button { font: inherit; }
+  input, select, textarea { background:#1e293b; border:1px solid #334155; color:#e2e8f0; padding:9px 12px; border-radius:8px; width:100%; box-sizing:border-box; outline:none; transition:border-color .15s; }
+  input:focus, select:focus, textarea:focus { border-color:#10b981; }
+  .lbl { font-size:11px; font-weight:600; color:#94a3b8; letter-spacing:.05em; text-transform:uppercase; display:block; }
+  .btn { padding:9px 16px; border-radius:8px; font-weight:700; font-size:13px; cursor:pointer; border:none; display:inline-flex; align-items:center; gap:6px; transition:all .15s; }
+  .btn-primary { background:#10b981; color:#fff; }
+  .btn-primary:hover { background:#059669; }
+  .btn-ghost { background:transparent; color:#94a3b8; border:1px solid #334155; }
+  .btn-ghost:hover { color:#e2e8f0; border-color:#475569; }
+  .btn-danger { background:#dc2626; color:#fff; }
+  .btn-danger:hover { background:#b91c1c; }
+  .card { background:#1e293b; border:1px solid #334155; border-radius:12px; }
+  .chip { display:inline-flex; align-items:center; gap:4px; font-size:11px; font-weight:700; padding:3px 9px; border-radius:20px; }
+  @keyframes fadeIn { from { opacity:0 } to { opacity:1 } }
+  .fade-in { animation: fadeIn .18s ease-out; }
+  @keyframes slideUp { from { transform:translateY(12px); opacity:0 } to { transform:translateY(0); opacity:1 } }
+  .slide-up { animation: slideUp .22s ease-out; }
+  .spin { animation: spin 1s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg) } }
+  ::-webkit-scrollbar { width:8px; height:8px; }
+  ::-webkit-scrollbar-thumb { background:#334155; border-radius:4px; }
+  ::-webkit-scrollbar-thumb:hover { background:#475569; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<div id="modal-host"></div>
+<div id="toast-host" style="position:fixed;bottom:24px;left:0;right:0;display:flex;flex-direction:column;align-items:center;gap:8px;z-index:1000;pointer-events:none"></div>
+
+<script>
+(function () {
+'use strict';
+
+const API = './api.php';
+const state = {
+  token: localStorage.getItem('sa_token') || null,
+  me: null,
+  tenants: [],
+  stats: null,
+  filterStatus: 'all',
+  search: '',
+};
+
+// ── Helpers ──────────────────────────────────────────────────────
+async function api(action, payload=null, getParams={}) {
+  let url = `${API}?action=${encodeURIComponent(action)}`;
+  Object.entries(getParams).forEach(([k,v]) => { if(v!==''&&v!=null) url+=`&${k}=${encodeURIComponent(v)}`; });
+  const hdrs = {'Content-Type':'application/json'};
+  if (state.token) hdrs['Authorization'] = `Bearer ${state.token}`;
+  const init = { method: payload!==null?'POST':'GET', headers:hdrs };
+  if (payload!==null) init.body = JSON.stringify(payload);
+  let res; try { res = await fetch(url, init); } catch { throw new Error('Network error'); }
+  const txt = await res.text();
+  let data; try { data = txt ? JSON.parse(txt) : {}; } catch { data = {error:'Invalid response'}; }
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+const $  = (s, r=document) => r.querySelector(s);
+const $$ = (s, r=document) => Array.from(r.querySelectorAll(s));
+const esc = s => String(s==null?'':s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmtINR  = n => '₹'+Number(n||0).toLocaleString('en-IN',{minimumFractionDigits:0,maximumFractionDigits:0});
+const fmtDate = iso => { if(!iso) return '—'; const d=new Date(String(iso).replace(' ','T')); if(isNaN(d)) return '—'; return d.toLocaleDateString('en-IN',{day:'2-digit',month:'short',year:'2-digit'}); };
+const fmtAgo  = iso => {
+  if (!iso) return '—';
+  const d = new Date(String(iso).replace(' ','T'));
+  if (isNaN(d)) return '—';
+  const s = (Date.now() - d.getTime())/1000;
+  if (s < 60)        return 'just now';
+  if (s < 3600)      return Math.floor(s/60)+'m ago';
+  if (s < 86400)     return Math.floor(s/3600)+'h ago';
+  if (s < 86400*30)  return Math.floor(s/86400)+'d ago';
+  return d.toLocaleDateString('en-IN',{day:'2-digit',month:'short'});
+};
+const ic = (name, cls='w-4 h-4') => `<i data-lucide="${name}" class="${cls}"></i>`;
+const initIcons = (r=document) => { if (window.lucide) window.lucide.createIcons({nodes: r===document?undefined:r.querySelectorAll('[data-lucide]')}); };
+
+function toast(msg, tone='info') {
+  const host = $('#toast-host'); if (!host) return;
+  const bg = {success:'bg-emerald-700', error:'bg-red-700', info:'bg-slate-800'};
+  const el = document.createElement('div');
+  el.className = `pointer-events-auto px-4 py-3 rounded-xl text-white text-sm font-medium slide-up shadow-2xl ${bg[tone]||bg.info}`;
+  el.textContent = msg;
+  host.appendChild(el);
+  setTimeout(() => { el.style.transition='opacity .3s'; el.style.opacity='0'; setTimeout(()=>el.remove(),300); }, 2800);
+}
+
+function modal({title, body, footer, wide=false}) {
+  const host = $('#modal-host');
+  host.innerHTML = `
+    <div class="fixed inset-0 z-50 flex items-center justify-center p-4 fade-in" style="background:rgba(0,0,0,.6)">
+      <div data-close="1" class="absolute inset-0"></div>
+      <div class="relative w-full ${wide?'max-w-2xl':'max-w-md'} card shadow-2xl slide-up flex flex-col" style="max-height:90vh">
+        <div class="flex items-center justify-between px-5 py-4 border-b border-slate-700 flex-shrink-0">
+          <h3 class="font-bold text-base text-white">${esc(title)}</h3>
+          <button data-close="1" class="h-8 w-8 rounded-full flex items-center justify-center text-slate-400 hover:bg-slate-700">${ic('x')}</button>
+        </div>
+        <div class="overflow-y-auto flex-1" style="padding:18px 20px">${body}</div>
+        ${footer?`<div class="flex gap-2 justify-end border-t border-slate-700" style="padding:14px 20px">${footer}</div>`:''}
+      </div>
+    </div>`;
+  initIcons(host);
+  host.onclick = e => { if (e.target.closest('[data-close="1"]')) closeModal(); };
+}
+function closeModal() { $('#modal-host').innerHTML = ''; }
+function confirmDialog(msg, onYes, label='Confirm', danger=false) {
+  modal({
+    title: 'Confirm',
+    body: `<p class="text-sm text-slate-300 leading-relaxed">${esc(msg)}</p>`,
+    footer: `<button class="btn btn-ghost" data-close="1">Cancel</button>
+             <button id="cd-yes" class="btn ${danger?'btn-danger':'btn-primary'}">${esc(label)}</button>`,
+  });
+  $('#cd-yes').onclick = () => { closeModal(); onYes(); };
+}
+
+// ── Boot ─────────────────────────────────────────────────────────
+async function boot() {
+  if (!state.token) {
+    // Check if first-time setup is needed
+    try {
+      const r = await api('bootstrap_check');
+      if (r.needs_bootstrap) { renderBootstrap(); return; }
+    } catch(e) {}
+    renderLogin(); return;
+  }
+  // Resume session
+  try {
+    const r = await api('me');
+    state.me = r.me;
+    await loadDashboard();
+  } catch (e) {
+    state.token = null;
+    localStorage.removeItem('sa_token');
+    renderLogin();
+  }
+}
+
+// ── Login ─────────────────────────────────────────────────────────
+function renderLogin() {
+  $('#root').innerHTML = `
+  <div class="min-h-screen flex items-center justify-center p-6">
+    <div class="w-full max-w-sm">
+      <div class="text-center mb-8">
+        <div class="inline-flex h-16 w-16 rounded-2xl items-center justify-center mb-3 shadow-lg" style="background:#10b981">
+          ${ic('shield-check', 'w-8 h-8 text-white')}
+        </div>
+        <h1 class="text-2xl font-bold text-white">Super Admin</h1>
+        <p class="text-sm text-slate-400 mt-1">Tenant management console</p>
+      </div>
+      <div class="card p-6 shadow-xl">
+        <div class="space-y-4">
+          <div><label class="lbl mb-2">Username</label><input id="l-un" type="text" autocomplete="username"></div>
+          <div><label class="lbl mb-2">Password</label><input id="l-pw" type="password" autocomplete="current-password"></div>
+          <button id="l-btn" class="btn btn-primary w-full justify-center" style="padding:12px">Sign In</button>
+          <p id="l-err" class="text-xs text-red-400 text-center hidden"></p>
+        </div>
+      </div>
+    </div>
+  </div>`;
+  initIcons();
+  const go = async () => {
+    const un = $('#l-un').value.trim(), pw = $('#l-pw').value;
+    const btn = $('#l-btn'), err = $('#l-err');
+    if (!un || !pw) { err.textContent='Enter username and password'; err.classList.remove('hidden'); return; }
+    btn.disabled = true; btn.textContent='Signing in…';
+    try {
+      const r = await api('login', {username:un, password:pw});
+      state.token = r.token; state.me = r.me;
+      localStorage.setItem('sa_token', r.token);
+      toast(`Welcome, ${r.me.name||r.me.username}`, 'success');
+      await loadDashboard();
+    } catch (e) {
+      err.textContent = e.message; err.classList.remove('hidden');
+      btn.disabled = false; btn.textContent='Sign In';
+    }
+  };
+  $('#l-btn').onclick = go;
+  $('#l-pw').onkeydown = e => { if (e.key==='Enter') go(); };
+  $('#l-un').focus();
+}
+
+function renderBootstrap() {
+  $('#root').innerHTML = `
+  <div class="min-h-screen flex items-center justify-center p-6">
+    <div class="w-full max-w-md">
+      <div class="text-center mb-6">
+        <div class="inline-flex h-16 w-16 rounded-2xl items-center justify-center mb-3 shadow-lg" style="background:#10b981">
+          ${ic('rocket', 'w-8 h-8 text-white')}
+        </div>
+        <h1 class="text-2xl font-bold text-white">First-Time Setup</h1>
+        <p class="text-sm text-slate-400 mt-1">Create the super-admin account. This page locks itself once done.</p>
+      </div>
+      <div class="card p-6 shadow-xl">
+        <div class="space-y-4">
+          <div><label class="lbl mb-2">Your Name</label><input id="b-name" type="text" placeholder="e.g. Saif"></div>
+          <div><label class="lbl mb-2">Username</label><input id="b-un" type="text" placeholder="3-60 chars; letters, digits, underscore"></div>
+          <div><label class="lbl mb-2">Password</label><input id="b-pw" type="password" placeholder="At least 8 characters"></div>
+          <button id="b-btn" class="btn btn-primary w-full justify-center" style="padding:12px">Create Super Admin</button>
+          <p id="b-err" class="text-xs text-red-400 text-center hidden"></p>
+        </div>
+      </div>
+    </div>
+  </div>`;
+  initIcons();
+  $('#b-btn').onclick = async () => {
+    const name = $('#b-name').value.trim(), un = $('#b-un').value.trim(), pw = $('#b-pw').value;
+    const err = $('#b-err'), btn = $('#b-btn');
+    if (!name || !un || pw.length < 8) { err.textContent='Name, username, and 8+ char password required'; err.classList.remove('hidden'); return; }
+    btn.disabled=true; btn.textContent='Creating…';
+    try {
+      await api('bootstrap_create', {name, username:un, password:pw});
+      const r = await api('login', {username:un, password:pw});
+      state.token = r.token; state.me = r.me;
+      localStorage.setItem('sa_token', r.token);
+      toast('Super admin created — welcome!', 'success');
+      await loadDashboard();
+    } catch (e) {
+      err.textContent = e.message; err.classList.remove('hidden');
+      btn.disabled=false; btn.textContent='Create Super Admin';
+    }
+  };
+}
+
+// ── Dashboard ─────────────────────────────────────────────────────
+async function loadDashboard() {
+  try {
+    const [t, s] = await Promise.all([api('tenants.list'), api('stats')]);
+    state.tenants = t.tenants || [];
+    state.stats   = s.stats || null;
+    renderDashboard();
+  } catch (e) {
+    if (e.message && e.message.includes('Not signed')) {
+      state.token=null; localStorage.removeItem('sa_token'); renderLogin(); return;
+    }
+    toast(e.message, 'error');
+    renderDashboard();
+  }
+}
+
+function renderDashboard() {
+  const tenants = filteredTenants();
+  const stats = state.stats || {};
+  const tenantUrl = new URL('../', location.href).toString();
+
+  $('#root').innerHTML = `
+  <div class="min-h-screen">
+    <!-- Header -->
+    <header style="background:#0b1224;border-bottom:1px solid #1e293b">
+      <div class="max-w-6xl mx-auto px-5 py-4 flex items-center gap-3">
+        <div class="h-10 w-10 rounded-xl flex items-center justify-center" style="background:#10b981">${ic('shield-check','w-5 h-5 text-white')}</div>
+        <div class="flex-1">
+          <div class="font-bold text-white text-base leading-tight">Super Admin Console</div>
+          <div class="text-xs text-slate-400">${esc(state.me?.name||state.me?.username||'')}</div>
+        </div>
+        <button onclick="showChangePassword()" title="Change password" class="btn btn-ghost" style="padding:8px">${ic('key','w-4 h-4')}</button>
+        <button onclick="signOut()" class="btn btn-ghost" style="padding:8px 14px">${ic('log-out','w-4 h-4')} Sign Out</button>
+      </div>
+    </header>
+
+    <main class="max-w-6xl mx-auto px-5 py-6 space-y-5">
+
+      <!-- Stats strip -->
+      <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <div class="card p-4"><div class="text-xs text-slate-400 font-bold">TENANTS</div><div class="text-2xl font-extrabold text-white mt-1">${stats.tenants_total||0}</div><div class="text-xs text-slate-500 mt-1">${stats.tenants_active||0} active · ${stats.tenants_suspended||0} suspended</div></div>
+        <div class="card p-4"><div class="text-xs text-slate-400 font-bold">CUSTOMERS</div><div class="text-2xl font-extrabold text-white mt-1">${stats.customers_total||0}</div><div class="text-xs text-slate-500 mt-1">across all tenants</div></div>
+        <div class="card p-4"><div class="text-xs text-slate-400 font-bold">EMPLOYEES</div><div class="text-2xl font-extrabold text-white mt-1">${stats.employees_total||0}</div><div class="text-xs text-slate-500 mt-1">active</div></div>
+        <div class="card p-4"><div class="text-xs text-slate-400 font-bold">REVENUE THIS MONTH</div><div class="text-2xl font-extrabold text-emerald-400 mt-1">${fmtINR(stats.revenue_this_month||0)}</div><div class="text-xs text-slate-500 mt-1">verified payments</div></div>
+      </div>
+
+      <!-- Toolbar -->
+      <div class="card p-3 flex flex-wrap items-center gap-3">
+        <div class="relative flex-1 min-w-0" style="min-width:200px">
+          <span class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500">${ic('search','w-4 h-4')}</span>
+          <input id="t-q" type="search" placeholder="Search business name, slug, owner…" oninput="onSearch()" style="padding-left:36px" value="${esc(state.search||'')}">
+        </div>
+        <select id="t-status" onchange="onStatusFilter()" style="width:auto;min-width:130px">
+          <option value="all"       ${state.filterStatus==='all'?'selected':''}>All Status</option>
+          <option value="active"    ${state.filterStatus==='active'?'selected':''}>Active</option>
+          <option value="trial"     ${state.filterStatus==='trial'?'selected':''}>Trial</option>
+          <option value="suspended" ${state.filterStatus==='suspended'?'selected':''}>Suspended</option>
+        </select>
+        <button onclick="loadDashboard()" title="Refresh" class="btn btn-ghost" style="padding:9px 12px">${ic('refresh-cw','w-4 h-4')}</button>
+        <button onclick="showCreateTenant()" class="btn btn-primary">${ic('plus','w-4 h-4')} New Tenant</button>
+      </div>
+
+      <!-- Tenants list -->
+      <div class="card overflow-hidden">
+        <div class="hidden md:grid px-5 py-3 border-b border-slate-700 text-xs text-slate-400 font-bold uppercase tracking-wide" style="grid-template-columns:2fr 1fr 80px 100px 120px 140px 80px;gap:12px">
+          <div>Business</div><div>Admin</div><div class="text-right">Status</div><div class="text-right">Customers</div><div class="text-right">This Month</div><div class="text-right">Last Activity</div><div></div>
+        </div>
+        ${tenants.length===0 ? `
+          <div class="p-12 text-center text-slate-500">
+            <div class="text-4xl mb-3">🏢</div>
+            <p class="text-sm">${state.tenants.length===0?'No tenants yet — create your first business above':'No tenants match your filter'}</p>
+          </div>
+        ` : tenants.map(tenantRow).join('')}
+      </div>
+
+      <!-- Tenant login URL helper -->
+      <div class="card p-4 flex items-center gap-3">
+        <div class="text-slate-500">${ic('link','w-4 h-4')}</div>
+        <div class="flex-1 min-w-0">
+          <div class="text-xs text-slate-400 font-bold uppercase tracking-wide mb-0.5">Tenant Login URL</div>
+          <div class="text-sm text-emerald-400 font-mono truncate">${esc(tenantUrl)}</div>
+        </div>
+        <button onclick="copyText('${esc(tenantUrl)}')" class="btn btn-ghost" style="padding:8px 12px">${ic('copy','w-4 h-4')} Copy</button>
+      </div>
+
+    </main>
+  </div>`;
+  initIcons();
+}
+
+function tenantRow(t) {
+  const statusBg = {active:'bg-emerald-900/40 text-emerald-300', suspended:'bg-red-900/40 text-red-300', trial:'bg-amber-900/40 text-amber-300'}[t.status] || '';
+  return `
+  <div class="px-5 py-4 border-b border-slate-700 grid items-center hover:bg-slate-800/40" style="grid-template-columns:2fr 1fr 80px 100px 120px 140px 80px;gap:12px">
+    <div class="min-w-0">
+      <div class="font-bold text-white truncate">${esc(t.name)}</div>
+      <div class="text-xs text-slate-500 truncate">/${esc(t.slug)} · ${esc(t.owner_name||'no owner')}${t.owner_phone?` · ${esc(t.owner_phone)}`:''}</div>
+    </div>
+    <div class="text-sm text-slate-300 truncate">${esc(t.admin_username||'—')}</div>
+    <div class="text-right"><span class="chip ${statusBg}">${esc(t.status)}</span></div>
+    <div class="text-right text-sm text-white">${t.customer_count||0}</div>
+    <div class="text-right text-sm font-bold text-emerald-400">${fmtINR(t.revenue_this_month||0)}</div>
+    <div class="text-right text-xs text-slate-500">${fmtAgo(t.last_payment_at||t.created_at)}</div>
+    <div class="text-right">
+      <button onclick="showTenantActions('${esc(t.id)}')" class="btn btn-ghost" style="padding:6px 10px" title="Actions">${ic('more-horizontal','w-4 h-4')}</button>
+    </div>
+  </div>`;
+}
+
+function filteredTenants() {
+  const q = (state.search||'').toLowerCase().trim();
+  return state.tenants.filter(t => {
+    if (state.filterStatus !== 'all' && t.status !== state.filterStatus) return false;
+    if (q) {
+      const hay = (t.name+' '+t.slug+' '+(t.owner_name||'')+' '+(t.admin_username||'')).toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+}
+
+window.onSearch       = () => { state.search = $('#t-q').value; renderDashboard(); $('#t-q').focus(); $('#t-q').setSelectionRange($('#t-q').value.length, $('#t-q').value.length); };
+window.onStatusFilter = () => { state.filterStatus = $('#t-status').value; renderDashboard(); };
+window.signOut        = () => { try { api('logout'); } catch{} state.token=null; state.me=null; localStorage.removeItem('sa_token'); renderLogin(); };
+window.copyText = async text => {
+  try {
+    if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(text);
+    else { const ta=document.createElement('textarea'); ta.value=text; ta.style.position='fixed'; ta.style.opacity='0'; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); }
+    toast('Copied to clipboard','success');
+  } catch { toast('Copy failed','error'); }
+};
+
+// ── Create Tenant flow ───────────────────────────────────────────
+window.showCreateTenant = () => {
+  modal({
+    title: 'Create New Tenant',
+    wide: true,
+    body: `
+      <div class="space-y-4">
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div>
+            <label class="lbl mb-2">Business Name *</label>
+            <input id="ct-name" type="text" placeholder="e.g. Acme Networks" oninput="ctSuggestSlug()">
+          </div>
+          <div>
+            <label class="lbl mb-2">Slug (URL identifier) *</label>
+            <input id="ct-slug" type="text" placeholder="acme-networks" oninput="ctCheckSlug()">
+            <p id="ct-slug-msg" class="text-xs text-slate-500 mt-1">Lowercase, letters/digits/hyphens. Used for internal lookup.</p>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div><label class="lbl mb-2">Owner Name</label><input id="ct-owner" type="text" placeholder="Owner's full name"></div>
+          <div><label class="lbl mb-2">Owner Phone</label><input id="ct-phone" type="tel" placeholder="+91 …"></div>
+        </div>
+
+        <div class="border-t border-slate-700 pt-4">
+          <div class="text-xs text-slate-400 font-bold uppercase tracking-wide mb-3">Initial Admin Account</div>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label class="lbl mb-2">Admin Username *</label>
+              <input id="ct-user" type="text" placeholder="e.g. acme_admin" oninput="ctCheckUsername()">
+              <p id="ct-user-msg" class="text-xs text-slate-500 mt-1">Globally unique — type to check.</p>
+            </div>
+            <div>
+              <label class="lbl mb-2">Admin Password *</label>
+              <div class="flex gap-2">
+                <input id="ct-pass" type="text" placeholder="At least 6 characters" class="flex-1">
+                <button onclick="ctGenPass()" class="btn btn-ghost flex-shrink-0" type="button">${ic('refresh-cw','w-3 h-3')} Generate</button>
+              </div>
+              <p class="text-xs text-slate-500 mt-1">Shown to you once — save it before leaving this dialog.</p>
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <label class="lbl mb-2">Internal Notes (only you see these)</label>
+          <textarea id="ct-notes" rows="2" placeholder="Optional — billing terms, contract refs, etc."></textarea>
+        </div>
+
+        <p id="ct-err" class="text-xs text-red-400 hidden"></p>
+      </div>
+    `,
+    footer: `<button class="btn btn-ghost" data-close="1">Cancel</button>
+             <button id="ct-save" class="btn btn-primary">${ic('plus','w-4 h-4')} Create Tenant</button>`
+  });
+  $('#ct-save').onclick = ctSubmit;
+  // Pre-fill with a strong generated password
+  ctGenPass();
+};
+
+window.ctSuggestSlug = () => {
+  const slug = $('#ct-slug');
+  if (slug.dataset.touched) return;
+  const v = $('#ct-name').value.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,40);
+  slug.value = v;
+  ctCheckSlug();
+};
+window.ctCheckSlug = async () => {
+  const inp = $('#ct-slug'), msg = $('#ct-slug-msg');
+  inp.dataset.touched = '1';
+  const v = inp.value.trim();
+  if (!v) { msg.textContent = 'Lowercase, letters/digits/hyphens. Used for internal lookup.'; msg.className = 'text-xs text-slate-500 mt-1'; return; }
+  try {
+    const r = await api('slug.check', null, {slug:v});
+    if (!r.valid) { msg.textContent = 'Invalid format (lowercase, must start with a letter)'; msg.className = 'text-xs text-red-400 mt-1'; }
+    else if (r.taken) { msg.textContent = 'Slug already taken'; msg.className = 'text-xs text-red-400 mt-1'; }
+    else { msg.textContent = '✓ Available'; msg.className = 'text-xs text-emerald-400 mt-1'; }
+  } catch {}
+};
+window.ctCheckUsername = async () => {
+  const inp = $('#ct-user'), msg = $('#ct-user-msg');
+  const v = inp.value.trim();
+  if (!v) { msg.textContent = 'Globally unique — type to check.'; msg.className = 'text-xs text-slate-500 mt-1'; return; }
+  try {
+    const r = await api('username.check', null, {username:v});
+    if (r.taken) { msg.innerHTML = `Already taken — try <button class="text-emerald-400 underline" onclick="ctUseSuggestion('${esc(r.suggestion)}')">${esc(r.suggestion)}</button>?`; msg.className = 'text-xs text-red-400 mt-1'; }
+    else { msg.textContent = '✓ Available'; msg.className = 'text-xs text-emerald-400 mt-1'; }
+  } catch {}
+};
+window.ctUseSuggestion = (s) => { $('#ct-user').value = s; ctCheckUsername(); };
+window.ctGenPass = async () => {
+  try { const r = await api('gen_password'); $('#ct-pass').value = r.password; }
+  catch { $('#ct-pass').value = Math.random().toString(36).slice(2,12)+'!'; }
+};
+
+async function ctSubmit() {
+  const err = $('#ct-err');
+  const payload = {
+    name:           $('#ct-name').value.trim(),
+    slug:           $('#ct-slug').value.trim().toLowerCase(),
+    owner_name:     $('#ct-owner').value.trim(),
+    owner_phone:    $('#ct-phone').value.trim(),
+    notes:          $('#ct-notes').value.trim(),
+    admin_username: $('#ct-user').value.trim(),
+    admin_password: $('#ct-pass').value,
+  };
+  if (!payload.name || !payload.slug || !payload.admin_username || !payload.admin_password) {
+    err.textContent = 'Business name, slug, admin username and password are required';
+    err.classList.remove('hidden'); return;
+  }
+  const btn = $('#ct-save'); btn.disabled = true; btn.innerHTML = ic('loader','w-4 h-4 spin')+' Creating…';
+  try {
+    const r = await api('tenants.create', payload);
+    if (r.username_taken) {
+      err.innerHTML = `Username '${esc(payload.admin_username)}' is taken — try <button class="text-emerald-400 underline" onclick="ctUseSuggestion('${esc(r.suggestion)}')">${esc(r.suggestion)}</button>`;
+      err.classList.remove('hidden');
+      btn.disabled = false; btn.innerHTML = ic('plus','w-4 h-4')+' Create Tenant';
+      return;
+    }
+    closeModal();
+    showCredentials(r.tenant, r.admin);
+    await loadDashboard();
+  } catch (e) {
+    err.textContent = e.message; err.classList.remove('hidden');
+    btn.disabled = false; btn.innerHTML = ic('plus','w-4 h-4')+' Create Tenant';
+  }
+}
+
+function showCredentials(tenant, admin) {
+  const tenantUrl = new URL('../', location.href).toString();
+  const block = `Business: ${tenant.name}\nLogin URL: ${tenantUrl}\nUsername: ${admin.username}\nPassword: ${admin.password}`;
+  modal({
+    title: '✓ Tenant Created',
+    body: `
+      <div class="card p-4 mb-4" style="background:#064e3b;border-color:#10b981">
+        <div class="text-sm text-emerald-200 mb-2">Save these credentials — the password is shown only once.</div>
+      </div>
+      <div class="space-y-3 font-mono text-sm">
+        <div class="flex"><span class="w-28 text-slate-400">Business:</span><span class="text-white">${esc(tenant.name)}</span></div>
+        <div class="flex"><span class="w-28 text-slate-400">Login URL:</span><span class="text-emerald-400 break-all">${esc(tenantUrl)}</span></div>
+        <div class="flex"><span class="w-28 text-slate-400">Username:</span><span class="text-white">${esc(admin.username)}</span></div>
+        <div class="flex"><span class="w-28 text-slate-400">Password:</span><span class="text-amber-300">${esc(admin.password)}</span></div>
+      </div>
+    `,
+    footer: `<button class="btn btn-ghost" data-close="1">Close</button>
+             <button id="cr-copy" class="btn btn-primary">${ic('copy','w-4 h-4')} Copy All</button>`
+  });
+  $('#cr-copy').onclick = () => { copyText(block); };
+}
+
+// ── Tenant actions menu ──────────────────────────────────────────
+window.showTenantActions = (id) => {
+  const t = state.tenants.find(x => x.id === id); if (!t) return;
+  const tenantUrl = new URL('../', location.href).toString();
+  const isActive = t.status === 'active';
+  modal({
+    title: t.name,
+    body: `
+      <div class="space-y-3">
+        <div class="card p-3" style="background:#0b1224">
+          <div class="text-xs text-slate-400">Slug</div>
+          <div class="font-mono text-sm text-emerald-400">/${esc(t.slug)}</div>
+        </div>
+        <div class="card p-3" style="background:#0b1224">
+          <div class="text-xs text-slate-400">Tenant Login URL</div>
+          <div class="font-mono text-sm text-emerald-400 break-all">${esc(tenantUrl)}</div>
+        </div>
+        <div class="grid grid-cols-2 gap-2 text-sm">
+          <div class="card p-2 px-3"><div class="text-xs text-slate-400">Customers</div><div class="text-white font-bold">${t.customer_count||0}</div></div>
+          <div class="card p-2 px-3"><div class="text-xs text-slate-400">Employees</div><div class="text-white font-bold">${t.employee_count||0}</div></div>
+          <div class="card p-2 px-3"><div class="text-xs text-slate-400">This month</div><div class="text-emerald-400 font-bold">${fmtINR(t.revenue_this_month||0)}</div></div>
+          <div class="card p-2 px-3"><div class="text-xs text-slate-400">Created</div><div class="text-white">${fmtDate(t.created_at)}</div></div>
+        </div>
+        ${t.notes?`<div class="card p-3" style="background:#0b1224"><div class="text-xs text-slate-400 mb-1">Internal Notes</div><div class="text-sm text-slate-200 whitespace-pre-wrap">${esc(t.notes)}</div></div>`:''}
+      </div>
+      <div class="border-t border-slate-700 mt-5 pt-4 space-y-2">
+        <button class="btn btn-ghost w-full justify-start" onclick="showEditTenant('${esc(id)}')">${ic('pencil','w-4 h-4')} Edit name / owner / notes</button>
+        <button class="btn btn-ghost w-full justify-start" onclick="resetAdminPassword('${esc(id)}')">${ic('key','w-4 h-4')} Reset admin password</button>
+        <button class="btn btn-ghost w-full justify-start" onclick="toggleTenantStatus('${esc(id)}','${isActive?'suspended':'active'}')">
+          ${isActive ? ic('pause-circle','w-4 h-4')+' Suspend tenant' : ic('play-circle','w-4 h-4')+' Reactivate tenant'}
+        </button>
+        <button class="btn btn-danger w-full justify-start" onclick="deleteTenant('${esc(id)}')">${ic('trash-2','w-4 h-4')} Delete tenant…</button>
+      </div>
+    `
+  });
+};
+
+window.showEditTenant = (id) => {
+  const t = state.tenants.find(x=>x.id===id); if (!t) return;
+  modal({
+    title: 'Edit Tenant',
+    body: `
+      <div class="space-y-3">
+        <div><label class="lbl mb-2">Business Name *</label><input id="et-name" type="text" value="${esc(t.name)}"></div>
+        <div><label class="lbl mb-2">Owner Name</label><input id="et-owner" type="text" value="${esc(t.owner_name||'')}"></div>
+        <div><label class="lbl mb-2">Owner Phone</label><input id="et-phone" type="tel" value="${esc(t.owner_phone||'')}"></div>
+        <div><label class="lbl mb-2">Internal Notes</label><textarea id="et-notes" rows="3">${esc(t.notes||'')}</textarea></div>
+      </div>`,
+    footer: `<button class="btn btn-ghost" data-close="1">Cancel</button>
+             <button id="et-save" class="btn btn-primary">Save</button>`
+  });
+  $('#et-save').onclick = async () => {
+    const name = $('#et-name').value.trim(); if (!name) { toast('Business name required','error'); return; }
+    try {
+      await api('tenants.update', {
+        id, name,
+        owner_name:  $('#et-owner').value.trim(),
+        owner_phone: $('#et-phone').value.trim(),
+        notes:       $('#et-notes').value.trim(),
+      });
+      closeModal(); toast('Saved','success'); await loadDashboard();
+    } catch (e) { toast(e.message,'error'); }
+  };
+};
+
+window.toggleTenantStatus = (id, newStatus) => {
+  const t = state.tenants.find(x=>x.id===id); if (!t) return;
+  const verb = newStatus==='suspended' ? 'Suspend' : 'Reactivate';
+  const msg = newStatus==='suspended'
+    ? `Suspend "${t.name}"? Their admin and employees will be logged out immediately and unable to sign in. Recurring billing pauses. You can reactivate later.`
+    : `Reactivate "${t.name}"? Login is restored and recurring billing resumes.`;
+  confirmDialog(msg, async () => {
+    try {
+      await api('tenants.set_status', {id, status: newStatus});
+      closeModal(); toast(`${verb}d`,'success'); await loadDashboard();
+    } catch(e) { toast(e.message,'error'); }
+  }, verb, newStatus==='suspended');
+};
+
+window.resetAdminPassword = (id) => {
+  const t = state.tenants.find(x=>x.id===id); if (!t) return;
+  modal({
+    title: `Reset Admin Password — ${t.name}`,
+    body: `
+      <div class="space-y-3">
+        <p class="text-sm text-slate-300">A new password will be set for <span class="text-emerald-400 font-mono">${esc(t.admin_username||'(admin user)')}</span>. Their existing sessions will be revoked.</p>
+        <div>
+          <label class="lbl mb-2">New Password (leave blank to auto-generate)</label>
+          <div class="flex gap-2">
+            <input id="rp-pass" type="text" placeholder="auto-generate" class="flex-1">
+            <button onclick="rpGen()" class="btn btn-ghost flex-shrink-0" type="button">${ic('refresh-cw','w-3 h-3')} Generate</button>
+          </div>
+        </div>
+      </div>
+    `,
+    footer: `<button class="btn btn-ghost" data-close="1">Cancel</button>
+             <button id="rp-save" class="btn btn-primary">Reset Password</button>`
+  });
+  $('#rp-save').onclick = async () => {
+    try {
+      const r = await api('tenants.reset_admin_password', {id, password: $('#rp-pass').value});
+      closeModal();
+      modal({
+        title: '✓ Password Reset',
+        body: `<div class="space-y-3 font-mono text-sm"><div><span class="text-slate-400">Username:</span> <span class="text-white">${esc(r.username)}</span></div><div><span class="text-slate-400">New password:</span> <span class="text-amber-300">${esc(r.password)}</span></div><p class="text-xs text-slate-500">All previous sessions for this admin have been revoked.</p></div>`,
+        footer: `<button class="btn btn-ghost" data-close="1">Close</button>
+                 <button id="rp-copy" class="btn btn-primary">${ic('copy','w-4 h-4')} Copy</button>`
+      });
+      $('#rp-copy').onclick = () => copyText(`Username: ${r.username}\nPassword: ${r.password}`);
+    } catch (e) { toast(e.message,'error'); }
+  };
+};
+window.rpGen = async () => { try { const r = await api('gen_password'); $('#rp-pass').value = r.password; } catch{} };
+
+window.deleteTenant = (id) => {
+  const t = state.tenants.find(x=>x.id===id); if (!t) return;
+  modal({
+    title: `Delete Tenant — ${t.name}`,
+    body: `
+      <div class="card p-3 mb-4" style="background:#3f1212;border-color:#dc2626">
+        <div class="text-sm text-red-200 font-bold mb-1">⚠ This is permanent.</div>
+        <div class="text-xs text-red-300">All customers (${t.customer_count||0}), employees (${t.employee_count||0}), payments, attendance, ledger entries, reminders, installations and groups for this business will be erased. This cannot be undone.</div>
+      </div>
+      <div>
+        <label class="lbl mb-2">Type the slug "<span class="text-emerald-400 font-mono">${esc(t.slug)}</span>" to confirm</label>
+        <input id="del-confirm" type="text" placeholder="${esc(t.slug)}">
+      </div>
+    `,
+    footer: `<button class="btn btn-ghost" data-close="1">Cancel</button>
+             <button id="del-go" class="btn btn-danger">Permanently Delete</button>`
+  });
+  $('#del-go').onclick = async () => {
+    const confirm = $('#del-confirm').value.trim();
+    if (confirm !== t.slug) { toast('Slug confirmation does not match','error'); return; }
+    try {
+      await api('tenants.delete', {id, confirm_slug: confirm});
+      closeModal(); toast('Tenant deleted','success'); await loadDashboard();
+    } catch (e) { toast(e.message,'error'); }
+  };
+};
+
+window.showChangePassword = () => {
+  modal({
+    title: 'Change Super-Admin Password',
+    body: `
+      <div class="space-y-3">
+        <div><label class="lbl mb-2">Current Password</label><input id="cp-old" type="password"></div>
+        <div><label class="lbl mb-2">New Password</label><input id="cp-new" type="password" placeholder="At least 8 characters"></div>
+        <p class="text-xs text-slate-500">All other sessions for your account will be revoked.</p>
+      </div>`,
+    footer: `<button class="btn btn-ghost" data-close="1">Cancel</button>
+             <button id="cp-save" class="btn btn-primary">Update</button>`
+  });
+  $('#cp-save').onclick = async () => {
+    try {
+      await api('change_password', {old_password: $('#cp-old').value, new_password: $('#cp-new').value});
+      closeModal(); toast('Password updated','success');
+    } catch (e) { toast(e.message,'error'); }
+  };
+};
+
+// Boot
+boot();
+})();
+</script>
+</body>
+</html>

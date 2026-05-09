@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#ffffff">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<title>ISP Billing</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script>
+tailwind.config = {
+  theme: {
+    extend: {
+      fontFamily: { sans: ['Inter','ui-sans-serif','system-ui','sans-serif'] },
+      colors: {
+        brand: { DEFAULT:'#e53935', light:'#ffebee', dark:'#b71c1c' },
+        green: { DEFAULT:'#2e7d32', light:'#e8f5e9', mid:'#43a047' },
+      }
+    }
+  }
+}
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js" defer></script>
+<style>
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+  html,body{height:100%;margin:0;background:#f5f6fa;color:#1a1a2e;font-family:'Inter',system-ui,sans-serif;-webkit-font-smoothing:antialiased;}
+
+  /* Vyapar-style inputs */
+  input,select,textarea{
+    background:#fff;border:1.5px solid #e0e0e0;border-radius:8px;
+    color:#1a1a2e;padding:11px 13px;width:100%;
+    font-family:inherit;font-size:14px;outline:none;
+    transition:border-color .15s,box-shadow .15s;
+  }
+  input:focus,select:focus,textarea:focus{
+    border-color:#e53935;box-shadow:0 0 0 3px rgba(229,57,53,.1);
+  }
+  textarea{resize:vertical;min-height:60px;}
+
+  /* Buttons */
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:10px 18px;border-radius:24px;font-weight:600;font-size:13px;cursor:pointer;border:none;font-family:inherit;transition:all .15s;white-space:nowrap;}
+  .btn-red{background:#e53935;color:#fff;} .btn-red:active{background:#c62828;}
+  .btn-blue{background:#1565c0;color:#fff;} .btn-blue:active{background:#0d47a1;}
+  .btn-green{background:#2e7d32;color:#fff;} .btn-green:active{background:#1b5e20;}
+  .btn-outline{background:#fff;color:#e53935;border:1.5px solid #e53935;}
+  .btn-ghost{background:#f5f6fa;color:#666;border:1.5px solid #e0e0e0;}
+  .btn-sm{padding:6px 14px;font-size:12px;}
+  .btn-xl{padding:14px 28px;font-size:15px;font-weight:700;}
+
+  /* Cards — Vyapar white cards with subtle shadow */
+  .vcard{background:#fff;border-radius:12px;box-shadow:0 1px 4px rgba(0,0,0,.08),0 0 0 1px rgba(0,0,0,.04);}
+
+  /* Party row — Vyapar style */
+  .party-row{background:#fff;border-bottom:1px solid #f0f0f0;padding:14px 16px;display:flex;align-items:center;gap:12px;cursor:pointer;transition:background .1s;}
+  .party-row:active{background:#f5f6fa;}
+  .party-avatar{width:40px;height:40px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:15px;font-weight:700;flex-shrink:0;background:#ffebee;color:#e53935;}
+  .party-name{font-size:14px;font-weight:600;color:#1a1a2e;line-height:1.3;}
+  .party-sub{font-size:12px;color:#9e9e9e;margin-top:1px;}
+  .party-amt{font-size:16px;font-weight:700;color:#2e7d32;line-height:1.2;}
+  .party-amt-label{font-size:11px;color:#9e9e9e;text-align:right;}
+
+  /* Transaction rows — Vyapar style */
+  .txn-card{background:#fff;border-radius:10px;padding:14px 16px;box-shadow:0 1px 3px rgba(0,0,0,.06);margin-bottom:8px;}
+  .txn-type{font-size:14px;font-weight:600;color:#1a1a2e;}
+  .txn-date{font-size:12px;color:#9e9e9e;margin-bottom:6px;}
+  .txn-label{font-size:11px;color:#9e9e9e;margin-bottom:2px;}
+  .txn-value{font-size:14px;font-weight:600;color:#1a1a2e;}
+
+  /* Top summary cards */
+  .summary-card{background:#fff;border-radius:12px;padding:14px 16px;box-shadow:0 1px 4px rgba(0,0,0,.08);}
+
+  /* Badges */
+  .chip{display:inline-flex;align-items:center;padding:4px 12px;border-radius:20px;font-size:12px;font-weight:600;cursor:pointer;border:1.5px solid #e0e0e0;background:#fff;color:#666;transition:all .15s;}
+  .chip-active{background:#ffebee;color:#e53935;border-color:#e53935;}
+  .badge{display:inline-flex;align-items:center;padding:2px 8px;border-radius:20px;font-size:11px;font-weight:600;}
+  .badge-green{background:#e8f5e9;color:#2e7d32;}
+  .badge-red{background:#ffebee;color:#e53935;}
+  .badge-amber{background:#fff8e1;color:#f57c00;}
+  .badge-blue{background:#e3f2fd;color:#1565c0;}
+
+  /* Scrollbar */
+  .scroll-soft{scrollbar-width:thin;scrollbar-color:#e0e0e0 transparent;}
+  .scroll-soft::-webkit-scrollbar{width:3px;}
+  .scroll-soft::-webkit-scrollbar-thumb{background:#e0e0e0;border-radius:2px;}
+
+  /* Animations */
+  @keyframes slideUp{from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:translateY(0)}}
+  .slide-up{animation:slideUp .2s ease both;}
+  @keyframes fadeIn{from{opacity:0}to{opacity:1}}
+  .fade-in{animation:fadeIn .15s ease both;}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .spin{animation:spin .7s linear infinite;}
+
+  /* Bottom sheet */
+  .sheet-overlay{position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:50;display:flex;align-items:flex-end;}
+  .sheet{background:#fff;width:100%;border-radius:16px 16px 0 0;padding:0 0 env(safe-area-inset-bottom);}
+  .sheet-handle{width:36px;height:4px;background:#e0e0e0;border-radius:2px;margin:12px auto 0;}
+
+  /* Label style */
+  .lbl{display:block;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:#9e9e9e;margin-bottom:5px;}
+
+  /* Page header */
+  .page-header{background:#fff;border-bottom:1px solid #f0f0f0;padding:0 16px;height:56px;display:flex;align-items:center;gap:12px;flex-shrink:0;}
+  .page-header-title{font-size:17px;font-weight:700;color:#1a1a2e;}
+
+  /* Bottom nav */
+  .bot-nav{background:#fff;border-top:1px solid #f0f0f0;display:flex;padding-bottom:env(safe-area-inset-bottom);}
+  .bot-item{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;padding:10px 4px 8px;font-size:10px;font-weight:600;color:#9e9e9e;cursor:pointer;transition:color .1s;}
+  .bot-item.active{color:#e53935;}
+
+  /* Progress bar */
+  .progress-track{background:#f0f0f0;border-radius:20px;height:7px;overflow:hidden;}
+  .progress-fill{height:100%;border-radius:20px;transition:width .5s ease;}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<div id="modal-host"></div>
+<div id="sheet-host"></div>
+<div id="toast-host" class="fixed bottom-20 left-1/2 -translate-x-1/2 z-[200] flex flex-col gap-2 pointer-events-none w-[90vw] max-w-sm"></div>
+<script src="app.js?v=20"></script>
+</body>
+</html>
